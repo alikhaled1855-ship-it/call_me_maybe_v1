@@ -42,5 +42,6 @@ def build_prompt(prompt: str, functions: list[dict[str, Any]]) -> str:
         f"Available functions:\n\n{functions_text}\n\n"
         f"User request: {prompt}\n\n"
         "Output only a JSON object with \"name\" and \"parameters\" keys. "
-        "Extract parameter values directly from the user request."
+        "Extract parameter values directly from the user request. "
+        "Inside string values, escape quotes and backslashes using JSON rules."
     )

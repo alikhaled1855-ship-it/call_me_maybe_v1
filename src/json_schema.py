@@ -122,9 +122,11 @@ def get_valid_tokens_for_state(
         if param_type == "number":
             number_valid_ids: list[int] = []
             prefix_pattern = re.compile(
-                r"-?(?:\d+(?:\.\d*)?|\.\d*)?"
+                r"-?(?:0(?:\.\d*)?|[1-9]\d*(?:\.\d*)?)?"
             )
-            complete_pattern = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)")
+            complete_pattern = re.compile(
+                r"-?(?:0|[1-9]\d*)(?:\.\d+)?"
+            )
             for token_id in vocab.get_all_token_ids():
                 token_str = vocab.token_id_to_string(token_id)
                 candidate = current_output + token_str

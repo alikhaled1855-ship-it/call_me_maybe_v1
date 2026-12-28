@@ -8,6 +8,21 @@ from src.vocabulary import Vocabulary
 from src.json_schema import JsonState, get_valid_tokens_for_state
 
 
+def _unescape_string_value(value: str) -> str:
+    """Unescape quoted characters while preserving ordinary backslashes."""
+    result = ""
+    index = 0
+    while index < len(value):
+        if (value[index] == "\\" and index + 1 < len(value)
+                and value[index + 1] in ['"', "\\"]):
+            result += value[index + 1]
+            index += 2
+        else:
+            result += value[index]
+            index += 1
+    return result
+
+
 def decode(
     prompt: str,
     functions: list[dict],
@@ -32,6 +47,7 @@ def decode(
     chosen_function: dict = {}
     current_param_name = ""
     written_params: list[str] = []
+    string_token_ids: list[int] = []
     max_tokens = 500
     token_count = 0
 
@@ -59,7 +75,6 @@ def decode(
 
         next_token_id = int(np.argmax(logits))
         next_token_str = vocab.token_id_to_string(next_token_id)
-        next_token_str = next_token_str.replace("Ġ", " ")
         input_ids.append(next_token_id)
 
         param_type = chosen_function.get("parameters", {}).get(
@@ -72,19 +87,35 @@ def decode(
         )
         string_ended = False
         if in_string_value:
-            close_pos = next_token_str.find('"')
+            string_token_ids.append(next_token_id)
+            current_output = model.decode(string_token_ids)
+            close_pos = current_output.find('"', 1)
+            while close_pos >= 0:
+                slash_count = 0
+                pos = close_pos - 1
+                while pos >= 1 and current_output[pos] == "\\":
+                    slash_count += 1
+                    pos -= 1
+                if slash_count % 2 == 0:
+                    break
+                close_pos = current_output.find('"', close_pos + 1)
             if close_pos >= 0:
-                content = next_token_str[:close_pos]
-                json_output += json.dumps(content, ensure_ascii=False)[1:-1]
+                raw_value = current_output[1:close_pos]
+                string_value = _unescape_string_value(raw_value)
+                json_output += json.dumps(
+                    string_value, ensure_ascii=False
+                )[1:-1]
                 json_output += '"'
                 string_ended = True
-            else:
-                json_output += json.dumps(
-                    next_token_str, ensure_ascii=False
-                )[1:-1]
         else:
             json_output += next_token_str
-        current_output += next_token_str
+            current_output += next_token_str
+            if (
+                state == JsonState.EXPECT_PARAM_VALUE
+                and param_type not in ["number", "boolean"]
+                and current_output == '"'
+            ):
+                string_token_ids = [next_token_id]
         token_count += 1
 
         if state == JsonState.START:
@@ -145,6 +176,7 @@ def decode(
         elif state == JsonState.EXPECT_COLON_AFTER_PARAM_KEY:
             state = JsonState.EXPECT_PARAM_VALUE
             current_output = ""
+            string_token_ids = []
 
         elif state == JsonState.EXPECT_PARAM_VALUE:
             param_type = chosen_function.get("parameters", {}).get(

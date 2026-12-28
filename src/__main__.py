@@ -50,6 +50,9 @@ def main() -> None:
     try:
         with open(args.functions_definition, "r", encoding="utf-8") as f:
             raw_functions = json.load(f)
+        if (not isinstance(raw_functions, list)
+                or not all(isinstance(item, dict) for item in raw_functions)):
+            raise ValueError("expected a JSON array of function objects")
         validated_functions = [
             FunctionDefinition(**item) for item in raw_functions
         ]
@@ -64,10 +67,16 @@ def main() -> None:
     except ValidationError as e:
         print(f"Error: functions definition file has invalid structure: {e}")
         sys.exit(1)
+    except ValueError as e:
+        print(f"Error: functions definition file has invalid structure: {e}")
+        sys.exit(1)
 
     try:
         with open(args.input, "r", encoding="utf-8") as f:
             raw_tests = json.load(f)
+        if (not isinstance(raw_tests, list)
+                or not all(isinstance(item, dict) for item in raw_tests)):
+            raise ValueError("expected a JSON array of prompt objects")
         tests = [TestPrompt(**item) for item in raw_tests]
     except FileNotFoundError:
         print(f"Error: input file not found: {args.input}")
@@ -76,6 +85,9 @@ def main() -> None:
         print(f"Error: invalid JSON in input file: {e}")
         sys.exit(1)
     except ValidationError as e:
+        print(f"Error: input file has invalid structure: {e}")
+        sys.exit(1)
+    except ValueError as e:
         print(f"Error: input file has invalid structure: {e}")
         sys.exit(1)
 
@@ -97,25 +109,56 @@ def main() -> None:
 
     for test in tests:
         prompt_text = test.prompt
-        formatted_prompt = build_prompt(prompt_text, functions)
-        json_output = decode(formatted_prompt, functions, vocab, model)
         try:
+            formatted_prompt = build_prompt(prompt_text, functions)
+            json_output = decode(formatted_prompt, functions, vocab, model)
             parsed = json.loads(json_output)
             if (not isinstance(parsed, dict)
                     or not isinstance(parsed.get("name"), str)
                     or not isinstance(parsed.get("parameters"), dict)):
                 raise ValueError("invalid function call shape")
+            function = next(
+                (item for item in functions if item["name"] == parsed["name"]),
+                None,
+            )
+            if function is None:
+                raise ValueError("decoder selected an unknown function")
+            expected = function.get("parameters", {})
+            if set(parsed["parameters"]) != set(expected):
+                raise ValueError("decoder returned incorrect parameter keys")
+            for name, definition in expected.items():
+                expected_type = (
+                    definition.get("type", "string")
+                    if isinstance(definition, dict)
+                    else str(definition)
+                )
+                value = parsed["parameters"][name]
+                if expected_type == "string":
+                    valid_type = isinstance(value, str)
+                elif expected_type == "number":
+                    valid_type = (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                    )
+                elif expected_type == "boolean":
+                    valid_type = isinstance(value, bool)
+                else:
+                    raise ValueError(
+                        f"unsupported parameter type for {name}: "
+                        f"{expected_type}"
+                    )
+                if not valid_type:
+                    raise ValueError(
+                        f"decoder returned incorrect type for {name}"
+                    )
             results.append({
                 "prompt": prompt_text,
                 "name": parsed["name"],
                 "parameters": parsed["parameters"]
             })
-        except (json.JSONDecodeError, KeyError, ValueError):
-            results.append({
-                "prompt": prompt_text,
-                "name": "",
-                "parameters": {}
-            })
+        except Exception as e:
+            print(f"Error: could not process prompt {prompt_text!r}: {e}")
+            sys.exit(1)
 
     try:
         output_path = Path(args.output)
