@@ -106,6 +106,8 @@ def get_valid_tokens_for_state(
     if state == JsonState.EXPECT_PARAM_KEY_OR_CLOSE:
         valid_ids = []
         for param in param_names:
+            if param in written_params:
+                continue
             quoted = f'"{param}"'
             if quoted.startswith(current_output):
                 remaining = quoted[len(current_output):]
@@ -122,19 +124,34 @@ def get_valid_tokens_for_state(
         if param_type == "number":
             number_valid_ids: list[int] = []
             prefix_pattern = re.compile(
-                r"-?(?:0(?:\.\d*)?|[1-9]\d*(?:\.\d*)?)?"
+                r"\s*-?(?:0(?:\.\d*)?|[1-9]\d*(?:\.\d*)?)?"
             )
             complete_pattern = re.compile(
-                r"-?(?:0|[1-9]\d*)(?:\.\d+)?"
+                r"\s*-?(?:0|[1-9]\d*)(?:\.\d+)?"
             )
-            for token_id in vocab.get_all_token_ids():
-                token_str = vocab.token_id_to_string(token_id)
-                candidate = current_output + token_str
-                if token_str and prefix_pattern.fullmatch(candidate):
-                    number_valid_ids.append(token_id)
-            if complete_pattern.fullmatch(current_output):
-                number_valid_ids.extend(vocab.get_exact_token_id(","))
-                number_valid_ids.extend(vocab.get_exact_token_id("}"))
+            number_is_complete = bool(
+                complete_pattern.fullmatch(current_output)
+            )
+            if len(current_output) < 18 or not number_is_complete:
+                for token_id in vocab.get_all_token_ids():
+                    token_str = vocab.token_id_to_string(token_id)
+                    token_str = token_str.replace("Ġ", " ")
+                    candidate = current_output + token_str
+                    if (
+                        token_str
+                        and len(candidate) <= 18
+                        and prefix_pattern.fullmatch(candidate)
+                    ):
+                        number_valid_ids.append(token_id)
+            if number_is_complete:
+                unwritten = [
+                    name for name in param_names
+                    if name not in written_params
+                ]
+                separator = "," if unwritten else "}"
+                number_valid_ids.extend(
+                    vocab.get_exact_token_id(separator)
+                )
             return number_valid_ids
 
         if param_type == "boolean":
@@ -156,10 +173,7 @@ def get_valid_tokens_for_state(
         unwritten = [p for p in param_names if p not in written_params]
         if unwritten:
             return vocab.get_exact_token_id(",")
-        valid_ids = []
-        valid_ids.extend(vocab.get_exact_token_id(","))
-        valid_ids.extend(vocab.get_exact_token_id("}"))
-        return valid_ids
+        return vocab.get_exact_token_id("}")
 
     if state == JsonState.EXPECT_FINAL_CLOSE:
         return vocab.get_exact_token_id("}")

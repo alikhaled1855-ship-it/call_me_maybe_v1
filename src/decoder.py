@@ -28,7 +28,6 @@ def decode(
     functions: list[dict],
     vocab: Vocabulary,
     model: Any,
-    empty_string_param_names: set[str] | None = None,
 ) -> str:
     """Generate a constrained JSON function call from a language prompt.
 
@@ -37,8 +36,6 @@ def decode(
         functions: List of available function definitions.
         vocab: The vocabulary for token ID lookups.
         model: The LLM model instance from the SDK.
-        empty_string_param_names: String parameters explicitly set to empty.
-
     Returns:
         A JSON string representing the function call.
     """
@@ -71,18 +68,6 @@ def decode(
             current_output=current_output,
             written_params=written_params,
         )
-        current_param_type = chosen_function.get("parameters", {}).get(
-            current_param_name, {}
-        ).get("type", "string")
-        if (
-            empty_string_param_names is not None
-            and current_param_name in empty_string_param_names
-            and state == JsonState.EXPECT_PARAM_VALUE
-            and current_param_type not in ["number", "boolean"]
-            and current_output == '"'
-        ):
-            valid_ids = vocab.get_exact_token_id('"')
-
         mask = np.ones(len(logits), dtype=bool)
         mask[valid_ids] = False
         logits[mask] = -float('inf')
@@ -94,6 +79,8 @@ def decode(
         param_type = chosen_function.get("parameters", {}).get(
             current_param_name, {}
         ).get("type", "string")
+        if state == JsonState.EXPECT_PARAM_VALUE and param_type == "number":
+            next_token_str = model.decode([next_token_id])
         in_string_value = (
             state == JsonState.EXPECT_PARAM_VALUE
             and param_type not in ["number", "boolean"]
@@ -198,6 +185,20 @@ def decode(
             ).get("type", "string")
             if param_type == "number":
                 if next_token_str in [",", "}"]:
+                    unwritten = [
+                        name for name in chosen_function.get(
+                            "parameters", {}
+                        )
+                        if name not in written_params
+                    ]
+                    if next_token_str == "," and not unwritten:
+                        raise ValueError(
+                            "decoder offered a comma after the final parameter"
+                        )
+                    if next_token_str == "}" and unwritten:
+                        raise ValueError(
+                            "decoder closed parameters before all were written"
+                        )
                     if next_token_str == "}":
                         state = JsonState.EXPECT_FINAL_CLOSE
                     else:
@@ -213,6 +214,18 @@ def decode(
                     current_output = ""
 
         elif state == JsonState.EXPECT_COMMA_OR_CLOSE_PARAMS:
+            unwritten = [
+                name for name in chosen_function.get("parameters", {})
+                if name not in written_params
+            ]
+            if next_token_str == "," and not unwritten:
+                raise ValueError(
+                    "decoder offered a comma after the final parameter"
+                )
+            if next_token_str == "}" and unwritten:
+                raise ValueError(
+                    "decoder closed parameters before all were written"
+                )
             if next_token_str == "}":
                 state = JsonState.EXPECT_FINAL_CLOSE
             else:

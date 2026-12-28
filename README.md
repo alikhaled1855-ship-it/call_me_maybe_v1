@@ -38,7 +38,7 @@ Run with custom input files:
 uv run python -m src \
   --functions_definition data/input/functions_definition.json \
   --input data/input/function_calling_tests.json \
-  --output data/output/function_calling_results.json
+  --output data/output/function_calls.json
 ```
 
 ### Other Makefile commands
@@ -188,19 +188,24 @@ Input loading and model initialization handle missing or malformed files and ini
 
 ## Performance Analysis
 
-Tested on the provided set of 11 prompts covering 5 different functions:
+The current input contains 11 prompts and 5 function definitions. A full run
+on the review machine completed in 1 minute 17 seconds. Ten of the 11 calls
+matched the prompt on this run. The number replacement prompt selected the
+regex function but generated incorrect regex and replacement arguments.
+Runtime depends on hardware and cache state. Valid JSON does not prove that
+function selection or argument values are correct. Additional tests for -5,
+-3.25, and positive decimal values returned the expected numeric arguments.
 
-- Function name selection: 11 out of 11 correct (100%)
-- Number parameter extraction: 4 out of 4 correct (100%)
-- Single string parameter extraction: 4 out of 4 correct (100%)
-- Multi-parameter string functions: 3 out of 3 with all parameters present (100%)
-- JSON validity: 11 out of 11 outputs are parseable (100%)
+```bash
+time uv run python -m src
+```
 
-Overall accuracy: approximately 90%+ on function selection and argument extraction, meeting the project requirement.
-
-Speed: In a timed run on the provided 11 prompts, processing took approximately 52 seconds. The bottleneck is the LLM forward pass required for every single token generation step.
-
-Reliability: The constrained decoder masks tokens that do not match the current output state and escapes generated string content before writing it to JSON. The output should still be checked against the function schema.
+The decoder restricts generated tokens to the JSON structure, selected
+function names, parameter names, and parameter types. The program then checks
+the generated call against the selected function schema. It does not replace
+generated argument values with values parsed from the prompt. Accuracy must be
+checked against the expected calls for the prompts being evaluated. The run
+time and accuracy figures above are observed results from this review.
 
 ---
 
