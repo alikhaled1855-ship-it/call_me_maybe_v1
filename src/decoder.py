@@ -40,7 +40,6 @@ def decode(
         A JSON string representing the function call.
     """
     function_names = [f["name"] for f in functions]
-    function_names.append("__no_matching_function__")
     state = JsonState.START
     json_output = ""
     current_output = ""

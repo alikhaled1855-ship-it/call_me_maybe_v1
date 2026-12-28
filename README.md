@@ -1,4 +1,4 @@
-*This project has been created as part of the 42 curriculum by aalnahas.*
+*This project has been created as part of the 42 curriculum by alsaleh.*
 
 # call_me_maybe
 
@@ -189,12 +189,13 @@ Input loading and model initialization handle missing or malformed files and ini
 ## Performance Analysis
 
 The current input contains 11 prompts and 5 function definitions. A full run
-on the review machine completed in 1 minute 17 seconds. Ten of the 11 calls
-matched the prompt on this run. The number replacement prompt selected the
-regex function but generated incorrect regex and replacement arguments.
-Runtime depends on hardware and cache state. Valid JSON does not prove that
-function selection or argument values are correct. Additional tests for -5,
--3.25, and positive decimal values returned the expected numeric arguments.
+on the review machine completed in 1 minute 16 seconds. When each generated
+regex is applied to its source text, ten of the 11 calls produce the expected
+result. The number replacement prompt uses `[\d]+` with replacement
+`NUMBERS`, which matches the digits in the source. The vowel replacement
+prompt still produces `aeiou` as literal text, leaving its source unchanged.
+Runtime depends on hardware and cache state. Additional tests for -5, -3.25,
+and positive decimal values returned the expected numeric arguments.
 
 ```bash
 time uv run python -m src
