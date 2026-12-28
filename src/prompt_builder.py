@@ -1,0 +1,46 @@
+"""Prompt builder module for formatting LLM input prompts."""
+
+from typing import Any
+
+
+def build_prompt(prompt: str, functions: list[dict[str, Any]]) -> str:
+    """Build a formatted prompt for the LLM from a user request and functions.
+
+    Args:
+        prompt: The user's natural language request.
+        functions: List of available function definitions.
+
+    Returns:
+        A formatted prompt string ready to be encoded.
+    """
+    function_lines = []
+
+    for func in functions:
+        name = func["name"]
+        description = func.get("description", "")
+        params = func.get("parameters", {})
+
+        param_parts = []
+        for param_name, param_info in params.items():
+            if isinstance(param_info, dict):
+                param_type = param_info.get("type", "string")
+            else:
+                param_type = str(param_info)
+            param_parts.append(f"{param_name}: {param_type}")
+
+        params_str = ", ".join(param_parts)
+        function_lines.append(
+            f"{name}({params_str})\n  Description: {description}"
+        )
+
+    functions_text = "\n\n".join(function_lines)
+
+    return (
+        "You are a function calling assistant. Given a user request, "
+        "output a JSON function call with the correct function name and "
+        "parameter values extracted from the request.\n\n"
+        f"Available functions:\n\n{functions_text}\n\n"
+        f"User request: {prompt}\n\n"
+        "Output only a JSON object with \"name\" and \"parameters\" keys. "
+        "Extract parameter values directly from the user request."
+    )

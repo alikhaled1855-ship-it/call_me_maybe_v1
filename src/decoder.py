@@ -1,0 +1,180 @@
+"""Decoder module for constrained JSON generation using the LLM."""
+
+import numpy as np
+import json
+from typing import Any
+
+from src.vocabulary import Vocabulary
+from src.json_schema import JsonState, get_valid_tokens_for_state
+
+
+def decode(
+    prompt: str,
+    functions: list[dict],
+    vocab: Vocabulary,
+    model: Any,
+) -> str:
+    """Generate a constrained JSON function call from a language prompt.
+
+    Args:
+        prompt: The formatted prompt string to send to the LLM.
+        functions: List of available function definitions.
+        vocab: The vocabulary for token ID lookups.
+        model: The LLM model instance from the SDK.
+
+    Returns:
+        A JSON string representing the function call.
+    """
+    function_names = [f["name"] for f in functions]
+    state = JsonState.START
+    json_output = ""
+    current_output = ""
+    chosen_function: dict = {}
+    current_param_name = ""
+    written_params: list[str] = []
+    max_tokens = 500
+    token_count = 0
+
+    input_ids = model.encode(prompt).flatten().tolist()
+
+    while state != JsonState.DONE and token_count < max_tokens:
+        logits = np.array(model.get_logits_from_input_ids(input_ids))
+
+        valid_ids = get_valid_tokens_for_state(
+            state=state,
+            vocab=vocab,
+            model=model,
+            function_names=function_names,
+            param_names=list(chosen_function.get("parameters", {}).keys()),
+            param_type=chosen_function.get("parameters", {}).get(
+                current_param_name, {}
+            ).get("type", "string"),
+            current_output=current_output,
+            written_params=written_params,
+        )
+
+        mask = np.ones(len(logits), dtype=bool)
+        mask[valid_ids] = False
+        logits[mask] = -float('inf')
+
+        next_token_id = int(np.argmax(logits))
+        next_token_str = vocab.token_id_to_string(next_token_id)
+        next_token_str = next_token_str.replace("Ġ", " ")
+        input_ids.append(next_token_id)
+
+        param_type = chosen_function.get("parameters", {}).get(
+            current_param_name, {}
+        ).get("type", "string")
+        in_string_value = (
+            state == JsonState.EXPECT_PARAM_VALUE
+            and param_type not in ["number", "boolean"]
+            and current_output.startswith('"')
+        )
+        string_ended = False
+        if in_string_value:
+            close_pos = next_token_str.find('"')
+            if close_pos >= 0:
+                content = next_token_str[:close_pos]
+                json_output += json.dumps(content, ensure_ascii=False)[1:-1]
+                json_output += '"'
+                string_ended = True
+            else:
+                json_output += json.dumps(
+                    next_token_str, ensure_ascii=False
+                )[1:-1]
+        else:
+            json_output += next_token_str
+        current_output += next_token_str
+        token_count += 1
+
+        if state == JsonState.START:
+            state = JsonState.EXPECT_NAME_KEY
+            current_output = ""
+
+        elif state == JsonState.EXPECT_NAME_KEY:
+            if current_output == '"name"':
+                state = JsonState.EXPECT_COLON_AFTER_NAME_KEY
+                current_output = ""
+
+        elif state == JsonState.EXPECT_COLON_AFTER_NAME_KEY:
+            state = JsonState.EXPECT_NAME_VALUE
+            current_output = ""
+
+        elif state == JsonState.EXPECT_NAME_VALUE:
+            for name in function_names:
+                if current_output == f'"{name}"':
+                    chosen_function = next(
+                        (f for f in functions if f["name"] == name),
+                        {}
+                    )
+                    written_params = []
+                    state = JsonState.EXPECT_COMMA_AFTER_NAME
+                    current_output = ""
+                    break
+
+        elif state == JsonState.EXPECT_COMMA_AFTER_NAME:
+            state = JsonState.EXPECT_PARAMETERS_KEY
+            current_output = ""
+
+        elif state == JsonState.EXPECT_PARAMETERS_KEY:
+            if current_output == '"parameters"':
+                state = JsonState.EXPECT_COLON_AFTER_PARAMETERS_KEY
+                current_output = ""
+
+        elif state == JsonState.EXPECT_COLON_AFTER_PARAMETERS_KEY:
+            state = JsonState.EXPECT_PARAMETERS_OPEN_BRACE
+            current_output = ""
+
+        elif state == JsonState.EXPECT_PARAMETERS_OPEN_BRACE:
+            state = JsonState.EXPECT_PARAM_KEY_OR_CLOSE
+            current_output = ""
+
+        elif state == JsonState.EXPECT_PARAM_KEY_OR_CLOSE:
+            if next_token_str == "}":
+                state = JsonState.EXPECT_FINAL_CLOSE
+                current_output = ""
+            else:
+                for param in chosen_function.get("parameters", {}):
+                    if current_output == f'"{param}"':
+                        current_param_name = param
+                        written_params.append(param)
+                        state = JsonState.EXPECT_COLON_AFTER_PARAM_KEY
+                        current_output = ""
+                        break
+
+        elif state == JsonState.EXPECT_COLON_AFTER_PARAM_KEY:
+            state = JsonState.EXPECT_PARAM_VALUE
+            current_output = ""
+
+        elif state == JsonState.EXPECT_PARAM_VALUE:
+            param_type = chosen_function.get("parameters", {}).get(
+                current_param_name, {}
+            ).get("type", "string")
+            if param_type == "number":
+                if next_token_str in [",", "}"]:
+                    if next_token_str == "}":
+                        state = JsonState.EXPECT_FINAL_CLOSE
+                    else:
+                        state = JsonState.EXPECT_PARAM_KEY_OR_CLOSE
+                    current_output = ""
+            elif param_type == "boolean":
+                if current_output in ["true", "false"]:
+                    state = JsonState.EXPECT_COMMA_OR_CLOSE_PARAMS
+                    current_output = ""
+            else:
+                if string_ended:
+                    state = JsonState.EXPECT_COMMA_OR_CLOSE_PARAMS
+                    current_output = ""
+
+        elif state == JsonState.EXPECT_COMMA_OR_CLOSE_PARAMS:
+            if next_token_str == "}":
+                state = JsonState.EXPECT_FINAL_CLOSE
+            else:
+                state = JsonState.EXPECT_PARAM_KEY_OR_CLOSE
+            current_output = ""
+
+        elif state == JsonState.EXPECT_FINAL_CLOSE:
+            state = JsonState.DONE
+            current_output = ""
+
+    return json_output
