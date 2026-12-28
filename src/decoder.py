@@ -28,6 +28,7 @@ def decode(
     functions: list[dict],
     vocab: Vocabulary,
     model: Any,
+    empty_string_param_names: set[str] | None = None,
 ) -> str:
     """Generate a constrained JSON function call from a language prompt.
 
@@ -36,11 +37,13 @@ def decode(
         functions: List of available function definitions.
         vocab: The vocabulary for token ID lookups.
         model: The LLM model instance from the SDK.
+        empty_string_param_names: String parameters explicitly set to empty.
 
     Returns:
         A JSON string representing the function call.
     """
     function_names = [f["name"] for f in functions]
+    function_names.append("__no_matching_function__")
     state = JsonState.START
     json_output = ""
     current_output = ""
@@ -68,6 +71,17 @@ def decode(
             current_output=current_output,
             written_params=written_params,
         )
+        current_param_type = chosen_function.get("parameters", {}).get(
+            current_param_name, {}
+        ).get("type", "string")
+        if (
+            empty_string_param_names is not None
+            and current_param_name in empty_string_param_names
+            and state == JsonState.EXPECT_PARAM_VALUE
+            and current_param_type not in ["number", "boolean"]
+            and current_output == '"'
+        ):
+            valid_ids = vocab.get_exact_token_id('"')
 
         mask = np.ones(len(logits), dtype=bool)
         mask[valid_ids] = False
@@ -212,12 +226,11 @@ def decode(
     if (
         state == JsonState.EXPECT_PARAM_VALUE
         and param_type not in ["number", "boolean"]
-        and current_output.startswith('"')
-        and len(written_params) == len(
-            chosen_function.get("parameters", {})
-        )
+        and string_token_ids
     ):
-        raw_value = current_output[1:]
+        raw_value = model.decode(string_token_ids)
+        if raw_value.startswith('"'):
+            raw_value = raw_value[1:]
         string_value = _unescape_string_value(raw_value)
         json_output += json.dumps(
             string_value, ensure_ascii=False

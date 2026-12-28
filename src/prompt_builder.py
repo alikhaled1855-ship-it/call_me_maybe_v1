@@ -41,6 +41,8 @@ def build_prompt(prompt: str, functions: list[dict[str, Any]]) -> str:
         "parameter values extracted from the request.\n\n"
         f"Available functions:\n\n{functions_text}\n\n"
         f"User request: {prompt}\n\n"
+        "If no available function can handle the request, choose the reserved "
+        "name \"__no_matching_function__\" with empty parameters.\n"
         "Output only a JSON object with \"name\" and \"parameters\" keys. "
         "Copy explicitly named values exactly, including numeric signs and "
         "decimals. For regex classes, [abc] matches the listed characters; "

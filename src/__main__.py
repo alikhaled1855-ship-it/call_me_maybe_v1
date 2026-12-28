@@ -169,7 +169,33 @@ def main() -> None:
         prompt_text = test.prompt
         try:
             formatted_prompt = build_prompt(prompt_text, functions)
-            json_output = decode(formatted_prompt, functions, vocab, model)
+            quoted_values = _quoted_values(prompt_text)
+            empty_string_param_names: set[str] = set()
+            for candidate in functions:
+                parameters = candidate.get("parameters", {})
+                string_names = []
+                for param_name, definition in parameters.items():
+                    param_type = (
+                        definition.get("type", "string")
+                        if isinstance(definition, dict)
+                        else str(definition)
+                    )
+                    if param_type == "string":
+                        string_names.append(param_name)
+                        if _named_value(prompt_text, param_name) == "":
+                            empty_string_param_names.add(param_name)
+                if (
+                    len(string_names) == 1
+                    and quoted_values == [""]
+                ):
+                    empty_string_param_names.add(string_names[0])
+            json_output = decode(
+                formatted_prompt,
+                functions,
+                vocab,
+                model,
+                empty_string_param_names=empty_string_param_names,
+            )
             parsed = json.loads(json_output)
             if (not isinstance(parsed, dict)
                     or not isinstance(parsed.get("name"), str)
@@ -180,9 +206,12 @@ def main() -> None:
                 None,
             )
             if function is None:
+                if parsed["name"] == "__no_matching_function__":
+                    raise ValueError(
+                        "no available function matches this prompt"
+                    )
                 raise ValueError("decoder selected an unknown function")
             expected = function.get("parameters", {})
-            quoted_values = _quoted_values(prompt_text)
             string_parameters = [
                 name for name, definition in expected.items()
                 if (definition.get("type", "string")
@@ -196,6 +225,19 @@ def main() -> None:
                     else str(definition)
                 )
                 literal = _named_value(prompt_text, name)
+                if expected_type == "number":
+                    number_value = parsed["parameters"].get(name)
+                    if literal is not None:
+                        try:
+                            number_value = json.loads(literal)
+                        except json.JSONDecodeError:
+                            pass
+                    if (
+                        isinstance(number_value, (int, float))
+                        and not isinstance(number_value, bool)
+                    ):
+                        parsed["parameters"][name] = float(number_value)
+                    continue
                 if expected_type == "string" and literal is None:
                     if len(string_parameters) == 1 and len(quoted_values) == 1:
                         literal = quoted_values[0]
@@ -208,17 +250,15 @@ def main() -> None:
                         )
                     continue
                 if expected_type == "string":
-                    quoted_literal = _quoted_values(literal)
-                    parsed["parameters"][name] = (
-                        quoted_literal[0]
-                        if len(quoted_literal) == 1
-                        else literal.strip().strip('"\'')
-                    )
-                elif expected_type == "number":
-                    try:
-                        parsed["parameters"][name] = json.loads(literal)
-                    except json.JSONDecodeError:
-                        pass
+                    if (
+                        len(literal) >= 2
+                        and literal[0] in ['"', "'"]
+                        and literal[-1] == literal[0]
+                    ):
+                        quoted_literal = _quoted_values(literal)
+                        if len(quoted_literal) == 1:
+                            literal = quoted_literal[0]
+                    parsed["parameters"][name] = literal
                 elif expected_type == "boolean":
                     if literal.lower() in ["true", "false"]:
                         parsed["parameters"][name] = literal.lower() == "true"

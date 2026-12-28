@@ -95,7 +95,7 @@ Output file `data/output/function_calls.json`:
   {
     "prompt": "What is the sum of 2 and 3?",
     "name": "fn_add_numbers",
-    "parameters": {"a": 2, "b": 3}
+    "parameters": {"a": 2.0, "b": 3.0}
   },
   {
     "prompt": "Greet shrek",
@@ -150,13 +150,13 @@ The tokenizer produces multi-character tokens. For example "name" is token ID 60
 
 Instead, for any target string we need to write, we use prefix matching. At each step we look at what has been written so far in the current state, find all target strings that start with that prefix, and for each one we encode the remaining text and take the first token as the next valid option. This correctly handles multi-character tokens of any length.
 
-For function names and parameter keys — where we do not know in advance which one the model will choose — we apply prefix matching across all valid candidates simultaneously. As the model writes tokens, fewer and fewer candidates remain valid, until eventually only one candidate matches.
+For function names and parameter keys — where we do not know in advance which one the model will choose — we apply prefix matching across all valid candidates simultaneously. The model can also choose a reserved no-match name when none of the listed functions can handle the request; the program then prints a clear error and exits.
 
 ### Number, string, and boolean handling
 
-For number parameters, the system allows only tokens whose text consists entirely of digits, minus signs, or decimal points. Once at least one digit has been written, comma and closing brace are also allowed so the model can terminate the number naturally.
+For number parameters, the system allows only tokens that keep the current value a valid integer or decimal, including a leading minus sign. The program writes accepted number values as JSON floating-point values.
 
-For string parameters, the system forces the opening quote mark, then allows all 151,000 tokens freely. This gives the model complete freedom to write the actual string value based on its understanding of the prompt. The system detects string completion by finding the first closing quote in the written content using str.find(). If the model emits a multi-character token that contains the closing quote plus additional characters, those extra characters are stripped from the output.
+For string parameters, the system forces the opening quote mark, then allows all vocabulary tokens. The system detects an unescaped closing quote and serializes the extracted string with JSON escaping. If a token contains text after the closing quote, that extra text is discarded.
 
 For boolean parameters, prefix matching is applied on the two candidates "true" and "false" exactly as it is for function names.
 
@@ -182,7 +182,7 @@ The Qwen tokenizer uses the special character Ġ (unicode U+0120) to represent a
 
 **Graceful error handling**
 
-Every file operation and model call is wrapped in try/except blocks. If any individual prompt fails during decoding, the system logs an empty result and continues processing the remaining prompts rather than crashing.
+Input loading and model initialization handle missing or malformed files and initialization errors with clear messages. If a prompt fails during decoding or validation, the program prints a clear error and exits with a nonzero status instead of writing a partial result.
 
 ---
 
@@ -210,9 +210,9 @@ Reliability: The constrained decoder masks tokens that do not match the current 
 
 **Multi-character token pollution**: Tokens like {" exist in the vocabulary as a single unit. Using prefix-based search for { would match both token 90 ({) and token 4913 ({"}, causing the model to write an extra quote character at the start of the JSON. Fixed by implementing exact dictionary lookup for all single-character structural tokens.
 
-**String termination with garbage**: When generating string values with all tokens allowed, the model sometimes emits a token that contains the closing quote plus additional characters — for example "shrek"}} as one token. This caused extra closing braces to appear in the output. Fixed by using str.find to locate the first closing quote and stripping everything after it.
+**String termination with garbage**: When generating string values with all tokens allowed, the model can emit a token containing a closing quote and trailing text. The decoder finds an unescaped closing quote and discards trailing text before JSON serialization.
 
-**Special space characters**: The tokenizer encodes spaces using the special character Ġ rather than a plain space. This appeared as \u0120 in JSON output, making string values unreadable. Fixed by replacing all Ġ characters with plain spaces after each token is decoded.
+**Special space characters**: The Qwen tokenizer represents spaces through its token encoding. String values are reconstructed with the SDK's decode method before they are JSON-escaped, so the output contains ordinary spaces.
 
 **Premature parameter closing**: For functions with multiple string parameters, the model would close the parameters object after writing the first parameter. Fixed by tracking which parameters had been written and forcing a comma when any parameters remained unwritten.
 
