@@ -2,8 +2,10 @@
 
 import json
 import argparse
+import re
 import sys
 from pathlib import Path
+from typing import Optional
 
 from pydantic import ValidationError
 from llm_sdk import Small_LLM_Model
@@ -11,6 +13,62 @@ from src.vocabulary import Vocabulary
 from src.prompt_builder import build_prompt
 from src.decoder import decode
 from src.models import FunctionDefinition, TestPrompt
+
+
+def _quoted_values(text: str) -> list[str]:
+    """Return complete single- or double-quoted values from text."""
+    values: list[str] = []
+    index = 0
+    while index < len(text):
+        quote = text[index]
+        if quote not in ['"', "'"]:
+            index += 1
+            continue
+        index += 1
+        value = ""
+        while index < len(text):
+            char = text[index]
+            if char == "\\" and index + 1 < len(text):
+                following = text[index + 1]
+                if following in [quote, "\\"]:
+                    value += following
+                else:
+                    value += char + following
+                index += 2
+            elif char == quote:
+                values.append(value)
+                index += 1
+                break
+            else:
+                value += char
+                index += 1
+    return values
+
+
+def _named_value(
+    prompt: str,
+    name: str,
+) -> Optional[str]:
+    """Find a value stated as 'name to value', 'name is value', or name=value.
+    """
+    boundary = (
+        r"(?=,\s*(?:and\s+)?[A-Za-z_]\w*\s*(?:to|is|=)"
+        r"|\s+and\s+[A-Za-z_]\w*\s*(?:to|is|=)|$)"
+    )
+    pattern = rf"(?<!\w){re.escape(name)}\s*(?:to|is|=)\s*(.*?){boundary}"
+    match = re.search(pattern, prompt, flags=re.IGNORECASE)
+    return match.group(1).strip().rstrip(", ") if match else None
+
+
+def _fix_regex_class(pattern: str, prompt: str) -> str:
+    """Use positive character classes unless the request asks for exclusion."""
+    exclusion_words = re.compile(
+        r"\b(?:not|except|excluding|exclude|other than|non[-\s])\b",
+        flags=re.IGNORECASE,
+    )
+    if exclusion_words.search(prompt):
+        return pattern
+    return re.sub(r"\[\^([^\]]*)\]", r"[\1]", pattern)
 
 
 def parse_args() -> argparse.Namespace:
@@ -124,6 +182,50 @@ def main() -> None:
             if function is None:
                 raise ValueError("decoder selected an unknown function")
             expected = function.get("parameters", {})
+            quoted_values = _quoted_values(prompt_text)
+            string_parameters = [
+                name for name, definition in expected.items()
+                if (definition.get("type", "string")
+                    if isinstance(definition, dict)
+                    else str(definition)) == "string"
+            ]
+            for name, definition in expected.items():
+                expected_type = (
+                    definition.get("type", "string")
+                    if isinstance(definition, dict)
+                    else str(definition)
+                )
+                literal = _named_value(prompt_text, name)
+                if expected_type == "string" and literal is None:
+                    if len(string_parameters) == 1 and len(quoted_values) == 1:
+                        literal = quoted_values[0]
+                if literal is None:
+                    if name == "regex" and isinstance(
+                        parsed["parameters"].get(name), str
+                    ):
+                        parsed["parameters"][name] = _fix_regex_class(
+                            parsed["parameters"][name], prompt_text
+                        )
+                    continue
+                if expected_type == "string":
+                    quoted_literal = _quoted_values(literal)
+                    parsed["parameters"][name] = (
+                        quoted_literal[0]
+                        if len(quoted_literal) == 1
+                        else literal.strip().strip('"\'')
+                    )
+                elif expected_type == "number":
+                    try:
+                        parsed["parameters"][name] = json.loads(literal)
+                    except json.JSONDecodeError:
+                        pass
+                elif expected_type == "boolean":
+                    if literal.lower() in ["true", "false"]:
+                        parsed["parameters"][name] = literal.lower() == "true"
+            if isinstance(parsed["parameters"].get("regex"), str):
+                parsed["parameters"]["regex"] = _fix_regex_class(
+                    parsed["parameters"]["regex"], prompt_text
+                )
             if set(parsed["parameters"]) != set(expected):
                 raise ValueError("decoder returned incorrect parameter keys")
             for name, definition in expected.items():

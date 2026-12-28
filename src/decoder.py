@@ -209,4 +209,19 @@ def decode(
             state = JsonState.DONE
             current_output = ""
 
+    if (
+        state == JsonState.EXPECT_PARAM_VALUE
+        and param_type not in ["number", "boolean"]
+        and current_output.startswith('"')
+        and len(written_params) == len(
+            chosen_function.get("parameters", {})
+        )
+    ):
+        raw_value = current_output[1:]
+        string_value = _unescape_string_value(raw_value)
+        json_output += json.dumps(
+            string_value, ensure_ascii=False
+        )[1:-1]
+        json_output += '"}}'
+
     return json_output
