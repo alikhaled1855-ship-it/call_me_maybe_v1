@@ -121,14 +121,18 @@ def get_valid_tokens_for_state(
         return vocab.get_exact_token_id(":")
 
     if state == JsonState.EXPECT_PARAM_VALUE:
-        if param_type == "number":
+        if param_type in ["number", "integer"]:
             number_valid_ids: list[int] = []
-            prefix_pattern = re.compile(
-                r"\s*-?(?:0(?:\.\d*)?|[1-9]\d*(?:\.\d*)?)?"
-            )
-            complete_pattern = re.compile(
-                r"\s*-?(?:0|[1-9]\d*)(?:\.\d+)?"
-            )
+            if param_type == "integer":
+                prefix_pattern = re.compile(r"\s*-?(?:0|[1-9]\d*)?")
+                complete_pattern = re.compile(r"\s*-?(?:0|[1-9]\d*)")
+            else:
+                prefix_pattern = re.compile(
+                    r"\s*-?(?:0(?:\.\d*)?|[1-9]\d*(?:\.\d*)?)?"
+                )
+                complete_pattern = re.compile(
+                    r"\s*-?(?:0|[1-9]\d*)(?:\.\d+)?"
+                )
             number_is_complete = bool(
                 complete_pattern.fullmatch(current_output)
             )
@@ -141,6 +145,10 @@ def get_valid_tokens_for_state(
                         token_str
                         and len(candidate) <= 18
                         and prefix_pattern.fullmatch(candidate)
+                        and (
+                            len(candidate) < 18
+                            or complete_pattern.fullmatch(candidate)
+                        )
                     ):
                         number_valid_ids.append(token_id)
             if number_is_complete:

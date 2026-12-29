@@ -33,18 +33,12 @@ def build_prompt(prompt: str, functions: list[dict[str, Any]]) -> str:
             f"{name}({params_str})\n  Description: {description}"
         )
 
-    function_lines.append(
-        "__no_matching_function__()\n  Description: Use only when no "
-        "listed function can perform the requested operation."
-    )
     functions_text = "\n\n".join(function_lines)
 
     return (
         "You are a function calling assistant. Given a user request, "
         "output a JSON function call with the correct function name and "
         "parameter values inferred from the request.\n"
-        "If no available function can handle the request, select "
-        "\"__no_matching_function__\" with empty parameters.\n"
         "Output only a JSON object with \"name\" and \"parameters\" keys. "
         "Use the function descriptions and parameter types to select the "
         "function that performs the requested operation. Match the operation "
@@ -56,6 +50,10 @@ def build_prompt(prompt: str, functions: list[dict[str, Any]]) -> str:
         "[abc] for one character from a set. "
         "Square brackets make a regex character class; without them, a "
         "sequence is treated as literal text. "
+        "For any one of several letters, put them inside brackets, like "
+        "[xyz]. Use ^ only to match everything except some characters. "
+        "A quote mark inside a value needs a backslash before it: the "
+        "text a \"b\" c is written as \"a \\\"b\\\" c\". "
         "String parameters must preserve the full requested content. Escape "
         "embedded quotes and backslashes with JSON escapes, and close the "
         "string only after its full content. Represent an empty string with "

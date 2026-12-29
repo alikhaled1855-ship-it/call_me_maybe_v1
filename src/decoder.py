@@ -8,6 +8,10 @@ from src.vocabulary import Vocabulary
 from src.json_schema import JsonState, get_valid_tokens_for_state
 
 
+NUMERIC_TYPES = ["number", "integer"]
+NON_STRING_TYPES = ["number", "integer", "boolean"]
+
+
 def _unescape_string_value(value: str) -> str:
     """Unescape quoted characters while preserving ordinary backslashes."""
     result = ""
@@ -40,7 +44,6 @@ def decode(
         A JSON string representing the function call.
     """
     function_names = [f["name"] for f in functions]
-    function_names.append("__no_matching_function__")
     state = JsonState.START
     json_output = ""
     current_output = ""
@@ -79,11 +82,12 @@ def decode(
         param_type = chosen_function.get("parameters", {}).get(
             current_param_name, {}
         ).get("type", "string")
-        if state == JsonState.EXPECT_PARAM_VALUE and param_type == "number":
+        if (state == JsonState.EXPECT_PARAM_VALUE
+                and param_type in NUMERIC_TYPES):
             next_token_str = model.decode([next_token_id])
         in_string_value = (
             state == JsonState.EXPECT_PARAM_VALUE
-            and param_type not in ["number", "boolean"]
+            and param_type not in NON_STRING_TYPES
             and current_output.startswith('"')
         )
         string_ended = False
@@ -113,7 +117,7 @@ def decode(
             current_output += next_token_str
             if (
                 state == JsonState.EXPECT_PARAM_VALUE
-                and param_type not in ["number", "boolean"]
+                and param_type not in NON_STRING_TYPES
                 and current_output == '"'
             ):
                 string_token_ids = [next_token_id]
@@ -183,7 +187,7 @@ def decode(
             param_type = chosen_function.get("parameters", {}).get(
                 current_param_name, {}
             ).get("type", "string")
-            if param_type == "number":
+            if param_type in NUMERIC_TYPES:
                 if next_token_str in [",", "}"]:
                     unwritten = [
                         name for name in chosen_function.get(
@@ -238,7 +242,7 @@ def decode(
 
     if (
         state == JsonState.EXPECT_PARAM_VALUE
-        and param_type not in ["number", "boolean"]
+        and param_type not in NON_STRING_TYPES
         and string_token_ids
     ):
         raw_value = model.decode(string_token_ids)

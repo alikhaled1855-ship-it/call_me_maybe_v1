@@ -43,6 +43,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def describe_error(error: ValidationError) -> str:
+    """Turn a pydantic validation error into one short line.
+
+    Args:
+        error: The validation error raised by pydantic.
+
+    Returns:
+        The location and message of the first problem.
+    """
+    first = error.errors()[0]
+    location = ".".join(str(part) for part in first["loc"])
+    return f"field '{location}': {first['msg']}"
+
+
 def main() -> None:
     """Run the function calling pipeline."""
     args = parse_args()
@@ -61,11 +75,15 @@ def main() -> None:
         print(f"Error: functions definition file not found: "
               f"{args.functions_definition}")
         sys.exit(1)
+    except OSError as e:
+        print(f"Error: could not read functions definition file: {e}")
+        sys.exit(1)
     except json.JSONDecodeError as e:
         print(f"Error: invalid JSON in functions definition file: {e}")
         sys.exit(1)
     except ValidationError as e:
-        print(f"Error: functions definition file has invalid structure: {e}")
+        print(f"Error: functions definition file has invalid structure: "
+              f"{describe_error(e)}")
         sys.exit(1)
     except ValueError as e:
         print(f"Error: functions definition file has invalid structure: {e}")
@@ -81,11 +99,15 @@ def main() -> None:
     except FileNotFoundError:
         print(f"Error: input file not found: {args.input}")
         sys.exit(1)
+    except OSError as e:
+        print(f"Error: could not read input file: {e}")
+        sys.exit(1)
     except json.JSONDecodeError as e:
         print(f"Error: invalid JSON in input file: {e}")
         sys.exit(1)
     except ValidationError as e:
-        print(f"Error: input file has invalid structure: {e}")
+        print(f"Error: input file has invalid structure: "
+              f"{describe_error(e)}")
         sys.exit(1)
     except ValueError as e:
         print(f"Error: input file has invalid structure: {e}")
@@ -106,6 +128,7 @@ def main() -> None:
         sys.exit(1)
 
     results = []
+    had_prompt_errors = False
 
     for test in tests:
         prompt_text = test.prompt
@@ -122,26 +145,8 @@ def main() -> None:
                 None,
             )
             if function is None:
-                if parsed["name"] == "__no_matching_function__":
-                    raise ValueError(
-                        "no available function matches this prompt"
-                    )
                 raise ValueError("decoder selected an unknown function")
             expected = function.get("parameters", {})
-            for name, definition in expected.items():
-                expected_type = (
-                    definition.get("type", "string")
-                    if isinstance(definition, dict)
-                    else str(definition)
-                )
-                if expected_type == "number":
-                    number_value = parsed["parameters"].get(name)
-                    if (
-                        isinstance(number_value, (int, float))
-                        and not isinstance(number_value, bool)
-                    ):
-                        parsed["parameters"][name] = float(number_value)
-                    continue
             if set(parsed["parameters"]) != set(expected):
                 raise ValueError("decoder returned incorrect parameter keys")
             for name, definition in expected.items():
@@ -151,15 +156,19 @@ def main() -> None:
                     else str(definition)
                 )
                 value = parsed["parameters"][name]
+                is_bool = isinstance(value, bool)
                 if expected_type == "string":
                     valid_type = isinstance(value, str)
                 elif expected_type == "number":
                     valid_type = (
-                        isinstance(value, (int, float))
-                        and not isinstance(value, bool)
+                        isinstance(value, (int, float)) and not is_bool
                     )
+                    if valid_type:
+                        parsed["parameters"][name] = float(value)
+                elif expected_type == "integer":
+                    valid_type = isinstance(value, int) and not is_bool
                 elif expected_type == "boolean":
-                    valid_type = isinstance(value, bool)
+                    valid_type = is_bool
                 else:
                     raise ValueError(
                         f"unsupported parameter type for {name}: "
@@ -176,7 +185,7 @@ def main() -> None:
             })
         except Exception as e:
             print(f"Error: could not process prompt {prompt_text!r}: {e}")
-            sys.exit(1)
+            had_prompt_errors = True
 
     try:
         output_path = Path(args.output)
@@ -185,6 +194,9 @@ def main() -> None:
             json.dump(results, f, indent=2)
     except OSError as e:
         print(f"Error: could not write output file: {e}")
+        sys.exit(1)
+
+    if had_prompt_errors:
         sys.exit(1)
 
 
