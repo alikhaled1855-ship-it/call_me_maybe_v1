@@ -189,13 +189,16 @@ Input loading and model initialization handle missing or malformed files and ini
 ## Performance Analysis
 
 The current input contains 11 prompts and 5 function definitions. A full run
-on the review machine completed in 1 minute 16 seconds. When each generated
+on the review machine completed in 1 minute 27 seconds. When each generated
 regex is applied to its source text, ten of the 11 calls produce the expected
-result. The number replacement prompt uses `[\d]+` with replacement
+result. The number replacement prompt uses `[0-9]+` with replacement
 `NUMBERS`, which matches the digits in the source. The vowel replacement
-prompt still produces `aeiou` as literal text, leaving its source unchanged.
-Runtime depends on hardware and cache state. Additional tests for -5, -3.25,
-and positive decimal values returned the expected numeric arguments.
+prompt generated a negated character class on the latest run, which replaces
+non-vowels instead of vowels. Additional tests for -5, -3.25, and positive
+decimal values returned the expected numeric arguments. A quoted-string test
+and an empty-string test still returned incorrect values; an unmatched weather
+request also selected an unrelated function. Runtime depends on hardware and
+cache state.
 
 ```bash
 time uv run python -m src

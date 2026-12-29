@@ -122,6 +122,10 @@ def main() -> None:
                 None,
             )
             if function is None:
+                if parsed["name"] == "__no_matching_function__":
+                    raise ValueError(
+                        "no available function matches this prompt"
+                    )
                 raise ValueError("decoder selected an unknown function")
             expected = function.get("parameters", {})
             for name, definition in expected.items():

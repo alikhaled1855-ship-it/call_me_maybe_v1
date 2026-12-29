@@ -15,6 +15,6 @@ class FunctionDefinition(BaseModel):
     """Represents a single function from functions_definition.json."""
 
     name: str
-    description: str = ""
-    parameters: dict[str, Any] = {}
-    returns: dict[str, Any] = {}
+    description: str
+    parameters: dict[str, Any]
+    returns: dict[str, Any]
